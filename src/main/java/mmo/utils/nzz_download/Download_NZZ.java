@@ -21,6 +21,8 @@ import java.time.Instant;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
+import java.util.function.Function;
+
 import org.apache.commons.cli.CommandLine;
 import org.apache.commons.cli.CommandLineParser;
 import org.apache.commons.cli.DefaultParser;
@@ -55,6 +57,10 @@ public class Download_NZZ
 	private final static String DateFormat = "yyyy-MM-dd";
 	private final static String TempDirName = "NZZ_Downloads";
 	private final static String DownloadDirPath = DefaultDownloadPath + File.separator + TempDirName;
+
+	private final static int WaitInterval = 500; // intervall for rechecks while waiting for an element
+	private final static int WaitSlowdown = 500; // arbitrary pauses along the way to counter slow website response
+	private final static int WaitDownload = 1000; // pauses while waiting for download
 
 	// populated via processCommandLine():
 	private String usr;
@@ -112,15 +118,15 @@ public class Download_NZZ
 
 	void getRidOfCookieGarbage() throws Exception {
 		// first popup: "We use Cookies and similar technologies..."
-		WebElement dataProtectionBlaBla = waitForAppearance("cmpboxWelcomeGDPR", 3);
+		WebElement dataProtectionBlaBla = waitForAppearanceByClass("cmpboxWelcomeGDPR", 3);
 		if (dataProtectionBlaBla != null) {
 			// Selection: "Detailed preferences:"
-			WebElement detailedPreferences = waitForAppearance("cmptxt_btn_settings", 1);
+			WebElement detailedPreferences = waitForAppearanceByClass("cmptxt_btn_settings", 1);
 			if (detailedPreferences != null) {
 				log.info("Clicking '{}'", detailedPreferences.getText());
 				detailedPreferences.click();
 				// Selection: "Reject all"
-				WebElement rejectAll = waitForAppearance("cmpboxbtnreject", 1);
+				WebElement rejectAll = waitForAppearanceByClass("cmpboxbtnreject", 1);
 				if (rejectAll != null) {
 					log.info("Clicking '{}'", rejectAll.getText());
 					rejectAll.click();
@@ -129,72 +135,48 @@ public class Download_NZZ
 		} else {
 			log.info("No data protection nuissance detected.");
 		}
-//		WebElement cookieBlaBla = waitForAppearance("cmpboxhlcustomcoices", 3);
-//		if (cookieBlaBla != null) {
-//			WebElement rejectAllCookies = waitForAppearance("cmpboxbtnreject", 1);
-//			if (rejectAllCookies != null) {
-//				log.info("Clicking '{}'", rejectAllCookies.getText());
-//				rejectAllCookies.click();
-//			}
-//		} else {
-//			log.info("No cookie selection nuissance detected.");
-//		}
 	}
 
 	void login() throws Exception {
-		WebElement loginButton = waitForAppearance("fup-login", 3);
+		WebElement loginButton = waitForAppearanceByClass("fup-s-menu-login", 10);
 		log.debug("loginButton=" + loginButton);
 		if (loginButton!= null && loginButton.isDisplayed()) { // we are not logged-in, yet.
 			log.info("\"Anmelden\" is displayed - logging in:");
 			loginButton.click();
-			WebDriver frameDriver = null;
-		  outer:
-			for (int n = 0; n < 10; n++) {
-				Thread.sleep(1000);
-
-				// the login-panel is an iframe - so we first need to find the correct one,
-				// i.e. the one whose name starts with "piano-id-":
-				//finding all the web elements using iframe tag
-				List<WebElement> iframeElements = driver.findElements(By.tagName("iframe"));
-				log.debug("Total number of iframes found: " + iframeElements.size());
-
-				for (int i = 0; i < iframeElements.size(); i++) {
-					String name = iframeElements.get(i).getDomAttribute("name");
-					log.debug("Frame-name: '" + name + "'");
-					if (name.startsWith("piano-id-")) {
-						frameDriver = driver.switchTo().frame(i);
-						log.info("iframe for credentials entry found: '" + name + "'");
-						break outer;
-					}
-				}
-			}
+			WebDriver frameDriver = findIFrame((iframeElement) -> {
+				String name = iframeElement.getDomAttribute("name");
+				String id = iframeElement.getDomAttribute("id");
+				log.trace("checking iframe-name: '" + name + "' - id: '" + id + "'");
+				return id != null && id.startsWith("piano-id-");
+			});
 			if (frameDriver != null) {
 				WebElement loginUsr = waitForAppearance(By.xpath("//input[@name='email']"), 10);
+				// WebElement loginUsr = waitForAppearanceByName("email", 10);
 				if (loginUsr == null) {
 					throw new Exception("email entry-field not found");
 				}
 				// filling out the login form:
-				Thread.sleep(250); // had to introduce this since the page reacted slowly and swallowed some of the entry...
+				Thread.sleep(WaitSlowdown); // had to introduce this since the page reacted slowly and swallowed some of the entry...
 				log.info("entering user-id: '{}'", usr);
 				typeSlowly(loginUsr, usr); // the input was only partially accepted when typing full speed... ||-(
 
-				WebElement weiterButton = waitForAppearance(By.className("prime"), 1);
+				WebElement weiterButton = waitForAppearanceByClass("prime", 1);
 				if (weiterButton != null) {
 					weiterButton.click();
-					Thread.sleep(250);
+					Thread.sleep(WaitSlowdown);
 				} else {
 					log.info("No button 'Weiter' found.");
 				}
 
-				WebElement loginPwd = waitForAppearance(By.xpath("//input[@type='password']"), 1);
+				WebElement loginPwd = waitForAppearance(By.xpath("//input[@type='password']"), 5);
 				if (loginPwd == null) {
 					throw new Exception("password entry-field not found");
 				}
 				log.info("entering password: '{}'", pwd);
 				typeSlowly(loginPwd, pwd); // the input was only partially accepted when typing full speed... ||-(
-				Thread.sleep(250);
+				Thread.sleep(WaitSlowdown);
 
-				WebElement anmeldenButton = waitForAppearance(By.className("prime"), 1);
+				WebElement anmeldenButton = waitForAppearance(By.className("prime"), 2);
 				if (anmeldenButton == null) {
 					throw new Exception("Anmelden-button not found");
 				}
@@ -208,6 +190,33 @@ public class Download_NZZ
 			log.info("'Anmelden' is NOT displayed - assuming that we already logged in.");
 		}
 		driver.switchTo().defaultContent();
+	}
+
+	private WebDriver findIFrame(Function<WebElement, Boolean> condition) throws InterruptedException {
+		for (int nrAttempts = 0; nrAttempts < 1000; nrAttempts++) {
+			log.info("waiting for iframe 'piano-id-xyz' ({})...", nrAttempts);
+			Thread.sleep(1000);
+
+			// the login-panel is an iframe - so we first need to find the correct one,
+			// i.e. the one whose name starts with "piano-id-":
+			//finding all the web elements using iframe tag
+			List<WebElement> iframeElements = driver.findElements(By.tagName("iframe"));
+			if (iframeElements != null && !iframeElements.isEmpty()) {
+				log.debug(iframeElements.size() + " iframes found:");
+				for (int i = 0; i < iframeElements.size(); i++) {
+					WebElement iframeElement = iframeElements.get(i);
+					if (condition.apply(iframeElement)) {
+						log.info("iframe for credentials entry found: '" + iframeElement.getDomAttribute("id") + "'");
+						WebDriver frameDriver = driver.switchTo().frame(i);
+						// WebDriver frameDriver = driver.switchTo().frame(iframeElement);
+						return frameDriver;
+					}
+				}
+			} else {
+				log.debug("No iframes found.");
+			}
+		}
+	  	return null;
 	}
 
 	/**
@@ -271,7 +280,7 @@ public class Download_NZZ
 						}
 					}
 					log.info("waiting ({})...", nrAttempts);
-					Thread.sleep(1000);
+					Thread.sleep(WaitDownload);
 				}
 				log.info("downloaded file: '" + fileName + "'");
 				// String downloadURL = (String)js.executeScript(query + ".href"); // get the latest downloaded file's URL
@@ -332,7 +341,7 @@ public class Download_NZZ
 			}
 			// it often takes forever and a day until the login-panel has disappeared
 			Thread.sleep(5000);
-			WebElement downloadButton = waitForAppearance("download", 30);
+			WebElement downloadButton = waitForAppearanceByClass("download", 30);
 			if (downloadButton != null) {
 				Thread.sleep(5000); // it typically takes several seconds until that button gets visible and active:
 				new WebDriverWait(driver, Duration.ofSeconds(30)).until(ExpectedConditions.elementToBeClickable(downloadButton));
@@ -401,11 +410,15 @@ public class Download_NZZ
 		}
 	}
 
-	WebElement waitForAppearance(String className) throws Exception {
-		return waitForAppearance(className, AppearanceDefaultWait);
+	WebElement waitForAppearanceByClass(String className) throws Exception {
+		return waitForAppearanceByClass(className, AppearanceDefaultWait);
 	}
-	WebElement waitForAppearance(String className, int waitMaxSeconds) throws Exception {
+	WebElement waitForAppearanceByClass(String className, int waitMaxSeconds) throws Exception {
 		return waitForAppearance(By.className(className), waitMaxSeconds);
+	}
+
+	WebElement waitForAppearanceByName(String name, int waitMaxSeconds) throws Exception {
+		return waitForAppearance(By.name(name), waitMaxSeconds);
 	}
 
 	WebElement waitForAppearance(By by, int waitMaxSeconds) throws Exception {
@@ -418,12 +431,12 @@ public class Download_NZZ
 			if (elems.size() > 0 && (expectedElem = elems.getFirst()).isDisplayed()/* && expectedElem.isEnabled()*/) {
 				break;
 			}
-			if (nrAttempts++ >= waitMaxSeconds) {
+			if (nrAttempts++ >= (waitMaxSeconds * 1000 / WaitInterval)) {
 				log.info("no element '" + by + "' found within " + waitMaxSeconds + " seconds");
 				return null;
 			}
 			log.info("waiting ({})...", nrAttempts);
-			Thread.sleep(1000);
+			Thread.sleep(WaitInterval);
 		} while (true);
 		return expectedElem;
 	}

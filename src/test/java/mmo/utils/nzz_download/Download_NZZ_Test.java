@@ -7,28 +7,29 @@
 
 package mmo.utils.nzz_download;
 
-import org.testng.annotations.*;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 
-
-public class Download_NZZ_Test 
+public class Download_NZZ_Test
 {
-	@BeforeMethod
-	public void setUpBrowser() {
+	@BeforeAll
+	public static void setUpBrowser() {
 		// ...
 	}
 
-	// @Test
+	@AfterAll
+	public static void closeBrowser() {
+		// ...
+	}
+
+	@Test
 	public void loadLastNZZ() {
-		// you can enter your actual credentials here for testing. The defaults just 
-		// cause the browser to open but will not allow to do any actual download 
-		Download_NZZ.main(new String[] { "-u", "yourUserIdHere", 
+		// you can enter your actual credentials here for testing. The defaults just
+		// cause the browser to open but will not allow to do any actual download
+		Download_NZZ.main(new String[] { "-u", "yourUserIdHere",
 		                                 "-p", "yourPwdHere",
-		                                 "-t", "C:\\temp\\" 
+		                                 "-t", "C:\\temp\\"
 		                              });
-	}
-
-	@AfterMethod
-	public void closeBrowser() {
-		// ...
 	}
 }
